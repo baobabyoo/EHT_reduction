@@ -1,4 +1,4 @@
-"""Read an rPICARD single-band CASA Fringe Jones table with CASA Python."""
+"""Read an rPICARD CASA fringe or atmospheric calibration table with CASA Python."""
 import sys
 from pathlib import Path
 from contextlib import contextmanager
@@ -17,11 +17,21 @@ def opened(name):
         tb.close()
 
 with opened('') as tb:
-    if tb.getkeyword('VisCal') != 'Fringe Jones':
-        raise ValueError('Expected a Fringe Jones calibration table')
-    data = {k: tb.getcol(k) for k in ('ANTENNA1', 'SCAN_NUMBER', 'FIELD_ID', 'SPECTRAL_WINDOW_ID', 'FPARAM', 'FLAG')}
-    if data['FPARAM'].shape[:2] != (8, 1) or data['FLAG'].shape != data['FPARAM'].shape:
-        raise ValueError('Expected eight fringe parameters and one solution channel')
+    atmospheric = '--atmo' in sys.argv[3:]
+    expected_type = 'T Jones' if atmospheric else 'Fringe Jones'
+    if tb.getkeyword('VisCal') != expected_type:
+        raise ValueError(f'Expected a {expected_type} calibration table')
+    parameter = 'CPARAM' if atmospheric else 'FPARAM'
+    columns = ['ANTENNA1', 'SCAN_NUMBER', 'FIELD_ID', 'SPECTRAL_WINDOW_ID', parameter, 'FLAG']
+    if '--time-series' in sys.argv[3:]:
+        columns.extend(['TIME', 'ANTENNA2'])
+        if not atmospheric:
+            columns.append('SNR')
+    data = {k: tb.getcol(k) for k in columns}
+    expected_shape = (1 if atmospheric else 8, 1, tb.nrows())
+    for column in (parameter, 'FLAG', 'SNR'):
+        if column in data and data[column].shape != expected_shape:
+            raise ValueError(f'Expected {column} with shape {expected_shape} for {expected_type}')
 for name in ('ANTENNA', 'FIELD'):
     with opened(name) as tb:
         data[name] = np.asarray(tb.getcol('NAME'), dtype=str)

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Science fringe solutions</title>
+<style>
+*{box-sizing:border-box}body{margin:18px auto;padding:0 16px;max-width:1550px;font:15px system-ui,sans-serif;color:#24333c;background:#fafbfb}
+h1{font-size:1.45rem;margin:8px 0}h2{font-size:1rem;margin:4px 0}button,select,input,textarea{font:inherit}button,select{padding:5px 9px}button:disabled{opacity:.5}
+nav,.tools,#legend{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}#legend span{border-left:5px solid;padding-left:6px}
+#plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px}.column{min-width:0}canvas{display:block;width:100%;height:145px;background:white;cursor:crosshair;border-bottom:1px solid #dee4e7}
+.phase-only canvas{height:clamp(240px,45vh,480px)}
+textarea{width:100%;height:4em;font:13px monospace}#status{min-height:1.4em}#status.error{color:#a12424}
+</style>
+<h1>Science fringe solutions</h1><div id="table"></div>
+<nav><button id="prev">Previous antenna</button><label>Antenna <select id="ant"></select></label><button id="next">Next antenna</button><span id="progress"></span></nav>
+<div id="legend" aria-label="Sources"></div>
+<div class="tools"><label>Mouse action <select id="mode"><option value="point">Pick a point</option><option value="region">Select time region</option><option value="zoom">Zoom in time</option></select></label>
+<button id="reset">Full time axis</button><button id="clear">Clear selection</button><label><input type="checkbox" id="after"> Show after flagging</label></div>
+<p id="status" role="status"></p><div id="plots"></div>
+<p>All times UTC (DD/MM/YYYY). <span id="scope">Each selection flags the whole solution row in both hands.</span> Outlined points are pending; approved rows are hidden.</p>
+<label>Proposed CASA commands<textarea id="cmd" readonly></textarea></label>
+<div class="tools"><button id="approve" disabled>Approve and advance</button><button id="skip">Skip and advance</button><button id="exit">Exit</button></div>
+<script src="calibration_queue.js"></script><script>
+'use strict';
+const $=id=>document.getElementById(id);
+const labels=['SNR','Delay rate (ps/s)','Delay (ns)','Phase (deg)'];
+const colors=['#0072b2','#d55e00','#008060','#984ea3','#856000','#4b568c'];
+const color=id=>colors[id] || 'hsl('+((id*137.5)%360)+' 60% 38%)';
+let antennas=[],names=[],points=[],selected=new Set(),zoom=null,first=null,busy=false;
+const panels=[];
+function message(s,error=false){$('status').textContent=s;$('status').className=error?'error':''}
+async function api(action,q={}){
+ const r=await fetch(action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(q)});
+ const result=await r.json();if(!r.ok||result.error)throw Error(result.error || r.statusText);return result;
+}
+function controls(){
+ if(!$('ant'))return; // The queue completion screen replaces the plot controls.
+ const index=antennas.indexOf($('ant').value);
+ $('ant').disabled=busy||queued();$('prev').disabled=busy||queued()||index<=0;
+ $('next').disabled=busy||queued()||index>=antennas.length-1;
+ $('approve').disabled=busy||!selected.size;$('skip').disabled=busy;
+ for(const id of ['mode','clear','reset','after','exit'])$(id).disabled=busy;
+}
+async function task(fn){
+ if(busy)return;busy=true;controls();
+ try{await fn()}catch(e){message(e.message,true)}finally{busy=false;controls()}
+}
+function date(t){return new Date(t*1000).toISOString()}
+function timeLabel(t){return date(t).slice(11,23)}
+function day(t){const s=date(t);return s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(0,4)}
+function fullRange(){
+ if(!points.length)return [0,1];
+ const times=points.map(p=>p[1]);
+ const lo=Math.min(...times),hi=Math.max(...times),pad=Math.max(.1,(hi-lo)*.012);
+ return [lo-pad,hi+pad];
+}
+function render(panel){
+ const {canvas,j}=panel,w=canvas.clientWidth,h=canvas.clientHeight,dpr=window.devicePixelRatio||1;
+ canvas.width=w*dpr;canvas.height=h*dpr;
+ const c=canvas.getContext('2d');c.scale(dpr,dpr);c.font='11px system-ui';
+ const l=52,r=w-14,top=20,b=h-31,[lo,hi]=zoom||fullRange();
+ const rows=points.filter(p=>!p[4]&&p[5+j]!==null&&p[1]>=lo&&p[1]<=hi);
+ const shown=rows.filter(p=>!$('after').checked||!selected.has(p[0]));
+ const values=rows.map(p=>p[5+j]);let min=values.length?Math.min(...values):0,max=values.length?Math.max(...values):1;
+ const pad=Math.max((max-min)*.07,Math.abs(max)*.001,1e-6);min-=pad;max+=pad;
+ if(panel.label==='Phase (deg)'){min=-180;max=180}
+ const x=t=>l+(t-lo)/(hi-lo)*(r-l),y=v=>b-(v-min)/(max-min)*(b-top);
+ panel.geometry={x,y,l,r,top,b,lo,hi,shown};
+ c.fillStyle='#25333b';c.fillText(panel.label,5,12);
+ for(let i=0;i<3;i++){
+  const v=min+(max-min)*i/2,yy=y(v);
+  c.strokeStyle='#e2e7e9';c.beginPath();c.moveTo(l,yy);c.lineTo(r,yy);c.stroke();
+  c.textAlign='right';c.fillText(Number(v.toPrecision(3)),l-4,yy+3);
+ }
+ for(let i=0;i<3;i++){
+  const t=lo+(hi-lo)*i/2;c.textAlign=['left','center','right'][i];
+  c.fillText(timeLabel(t),x(t),b+13);c.fillText(day(t),x(t),b+26);
+ }
+ c.textAlign='left';
+ for(const p of shown){
+  const xx=x(p[1]),yy=y(p[5+j]);c.fillStyle=color(p[2]);c.fillRect(xx-1.8,yy-1.8,3.6,3.6);
+  if(selected.has(p[0])){c.strokeStyle='#b1096e';c.beginPath();c.arc(xx,yy,4.6,0,2*Math.PI);c.stroke()}
+ }
+ if(!shown.length){c.fillStyle='#536068';c.fillText('No visible solutions',l+8,top+16)}
+ if(first!==null){c.strokeStyle='#794572';c.beginPath();c.moveTo(x(first),top);c.lineTo(x(first),b);c.stroke()}
+}
+function draw(){for(const panel of panels)render(panel)}
+function summary(){message(selected.size+' pending solution rows · '+$('ant').value)}
+async function pick(ids){
+ const ant=$('ant').value, union=[...new Set([...selected,...ids])];
+ const {text}=await api('pick',{ant,ids:union});
+ const result=await api('preview',{ant,text});
+ $('cmd').value=text;selected=new Set(result.ids);summary();draw();
+}
+async function clicked(panel,e){
+ const g=panel.geometry,box=panel.canvas.getBoundingClientRect(),px=e.clientX-box.left,py=e.clientY-box.top;
+ if(px<g.l||px>g.r||py<g.top||py>g.b)return;
+ if($('mode').value==='point'){
+  let best=null,dist=100;
+  for(const p of g.shown){
+   const d=(g.x(p[1])-px)**2+(g.y(p[5+panel.j])-py)**2;
+   if(d<dist){dist=d;best=p}
+  }
+  if(!best){message('Click closer to a point or zoom in time.');return}
+  await pick([best[0]]);return;
+ }
+ const t=g.lo+(px-g.l)/(g.r-g.l)*(g.hi-g.lo);
+ if(first===null){first=t;message('Click the second time bound.');draw();return}
+ const lo=Math.min(first,t),hi=Math.max(first,t);first=null;
+ if($('mode').value==='zoom'){
+  if(hi>lo)zoom=[lo,hi];draw();summary();return;
+ }
+ const ids=points.filter(p=>!p[4]&&p[1]>=lo&&p[1]<=hi&&p.slice(5).some(v=>v!==null)).map(p=>p[0]);
+ if(ids.length)await pick(ids);else{draw();message('No usable solution rows in that interval.')}
+}
+async function load(ant){
+ $('ant').value=ant;selected.clear();zoom=null;first=null;$('after').checked=false;$('cmd').value='';
+ points=(await api('points',{ant})).points;
+ const entries=queued()?[queueItem()]:reviewQueue.entries.filter(e=>e.ant===ant&&!reviewQueue.approved.includes(e.text));
+ const text=entries.map(e=>e.text).join('\n');
+ if(text){selected=new Set((await api('preview',{ant,text})).ids);$('cmd').value=text}
+ $('legend').replaceChildren();
+ for(const id of [...new Set(points.map(p=>p[2]))].sort((a,b)=>a-b)){
+  const el=document.createElement('span');el.textContent=names[id];el.style.borderColor=color(id);$('legend').append(el)
+ }
+ draw();summary();
+}
+async function advance(approve){
+ const ant=$('ant').value;
+ await api(approve?'approve':'skip',{ant,text:$('cmd').value,index:reviewQueue.index});
+ if(!await syncReview())return;
+ const i=antennas.indexOf(ant);await load(queued()?queueItem().ant:antennas[Math.min(i+1,antennas.length-1)]);
+ if(!queued()&&i===antennas.length-1)message('Reached the final antenna.');
+}
+function buildPanels(atmospheric){
+ const quantities=atmospheric?['Phase (deg)']:labels;
+ if(atmospheric){
+  document.querySelector('h1').textContent=document.title='Atmospheric phase self-calibration';
+  $('scope').textContent='L and R show the same T Jones phase. A pick in either panel flags the single shared gain.';
+  $('plots').classList.add('phase-only');
+ }
+ for(const [column,hand] of ['L','R'].entries()){
+  const group=document.createElement('section');group.className='column';
+  const title=document.createElement('h2');title.textContent=hand+' polarization';group.append(title);
+  for(let i=0;i<quantities.length;i++){
+   const canvas=document.createElement('canvas'),panel={canvas,label:quantities[i],j:atmospheric?0:4*column+i};
+   canvas.setAttribute('aria-label',hand+' '+quantities[i]+' versus UTC');group.append(canvas);panels.push(panel);
+   canvas.onclick=e=>task(()=>clicked(panel,e));
+  }
+  $('plots').append(group);
+ }
+}
+$('mode').onchange=()=>{first=null;draw();message($('mode').value==='point'?'Click a plotted solution.':'Click the first time bound.')};
+$('clear').onclick=()=>{selected.clear();first=null;$('cmd').value='';draw();summary();controls()};
+$('after').onchange=draw;$('reset').onclick=()=>{zoom=null;first=null;draw();summary()};
+$('ant').onchange=()=>task(()=>load($('ant').value));
+for(const [id,offset] of [['prev',-1],['next',1]])$(id).onclick=()=>task(()=>load(antennas[antennas.indexOf($('ant').value)+offset]));
+$('approve').onclick=()=>task(()=>advance(true));$('skip').onclick=()=>task(()=>advance(false));
+$('exit').onclick=()=>task(async()=>{await api('exit');document.body.textContent='Review closed.'});
+window.addEventListener('resize',()=>{if(points.length)draw()});
+task(async()=>{
+ const s=await api('state');antennas=s.ants;names=s.fields;reviewQueue=s.review;
+ buildPanels(s.atmospheric);
+ for(const a of antennas)$('ant').add(new Option(a,a));
+ $('table').textContent=s.table+' · '+s.out;
+ if(queued()&&!queueItem()){await syncReview();return}
+ reviewBanner();await load(queued()?queueItem().ant:antennas[0]);
+});
+</script></html>

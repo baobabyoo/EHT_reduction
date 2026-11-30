@@ -458,7 +458,11 @@ def main():
     passband = Path(args.vis).name in KINDS
     if args.other_table and (not passband or Path(args.other_table).name not in KINDS):
         parser.error("The second input must be a companion passband table")
-    if passband:
+    time_series = fringe_mode and Path(args.vis).name in ('ff_mb_sci_l.t', 'ff_mb_sci_s.t', 'atmo_sc.t')
+    if time_series:
+        from multiband import MultiBand
+        review = MultiBand(args)
+    elif passband:
         review = Bandpass(args)
     elif fringe_mode:
         from fringe import Fringe
@@ -470,7 +474,7 @@ def main():
 
     @app.route("/" + token + "/")
     def home():
-        return Response(Path(__file__).with_name("bandpass.html" if passband else "fringe.html" if fringe_mode else "review.html").read_text(), mimetype="text/html")
+        return Response(Path(__file__).with_name("multiband.html" if time_series else "bandpass.html" if passband else "fringe.html" if fringe_mode else "review.html").read_text(), mimetype="text/html")
 
     @app.route("/" + token + "/calibration_queue.js")
     def calibration_script():

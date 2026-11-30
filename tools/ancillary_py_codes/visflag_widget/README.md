@@ -138,7 +138,7 @@ python3 "$widget_dir/app.py" calibration_tables/ff_sb.t \
   --output approved_ff_sb.py
 ```
 
-Opening a `.t` directory selects fringe mode. This mode supports the rPICARD circular-feed Fringe Jones layout with eight real parameters, one solution channel and a unique row per antenna, scan and SPW. The delay overview opens first. The button names the view it will open. For the selected antenna it shows a separate delay-versus-frequency row for each observed source, overlaying all scans without averaging them. Hover over a point to see its scan, SPW, hand and delay. Pick outliers directly, or use **Form scan** to select a specific scan when points coincide. Changing Form scan only targets the selection form. Approve and Skip antenna advance to the next antenna in this view.
+Opening `ff_sb.t` selects single-band fringe mode. This mode supports the rPICARD circular-feed Fringe Jones layout with eight real parameters, one solution channel and a unique row per antenna, scan and SPW. The delay overview opens first. The button names the view it will open. For the selected antenna it shows a separate delay-versus-frequency row for each observed source, overlaying all scans without averaging them. Hover over a point to see its scan, SPW, hand and delay. Pick outliers directly, or use **Form scan** to select a specific scan when points coincide. Changing Form scan only targets the selection form. Approve and Skip antenna advance to the next antenna in this view.
 
 Click **Delay and phase** for the single-scan view. From that view, click **Delay only** to return to the all-scan overview. In **Delay and phase**, select an antenna and scan from the menus or step through each with the arrows. The upper panel shows delay in ns. The lower panel shows phase wrapped to −180° through +180°. Both use the same frequency axis in GHz, at each SPW’s mean observing frequency. The delay panel shows the finite, unflagged solutions for the selected antenna and scan. It displays “delay is fully flagged” when every delay is flagged. Each hand/SPW shows phase when its own delay and phase are both finite and unflagged. Labels list unavailable delays and phases by hand and SPW, including compact ranges. Checked approvals and the after-flagging preview follow the same rule. Hiding a hand or zooming changes only which points are visible. R uses blue circles and L uses orange plus signs. Toggle either hand to pick overlapping points. **Zoom range** takes two left clicks defining shared frequency limits.
 
@@ -154,6 +154,20 @@ python3 "$widget_dir/test_fringe_copy.py" calibration_tables/ff_sb.t \
 ```
 
 The check creates a temporary copy, exports R-phase and R-delay approvals through the review backend, executes that script on the copy and compares the complete FLAG arrays.
+
+## Review long and short science fringe solutions
+
+Open `calibration_tables/ff_mb_sci_l.t` or `calibration_tables/ff_mb_sci_s.t` as the sole input. The widget shows one antenna per page, with L on the left, R on the right and a shared UTC axis. Source colors follow the field IDs. Click a point or click two time bounds to select whole solution rows. See the [science fringe inspection guide](../../instructions/Markdowns/flaggings/fringe_inspection_guide.md) for launch commands, units, preview behavior and CASA selection scope.
+
+## Review atmospheric phase self-calibration
+
+From the observation directory, use the same widget environment and `widget_dir` as above:
+
+```bash
+python3 "$widget_dir/app.py" calibration_tables/atmo_sc.t --output inspection/atmo_sc_review.py
+```
+
+Each antenna page plots phase in degrees against UTC time, with L on the left and R on the right. This T Jones table stores one complex gain shared by both hands, so a row appears at the same phase in both panels. The legend uses a consistent color for each source present on the page. Use **Pick a point** or click two time bounds in **Select time region**. Check the highlighted rows and **Show after flagging** before approving. Approval exports CASA calls targeting the loaded atmospheric table. A pick in either panel selects the shared gain once.
 
 ## Review passband solutions
 
